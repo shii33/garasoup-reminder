@@ -2,7 +2,21 @@
 
 const letters='あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわ'
 const pick=s=>s[Math.floor(Math.random()*s.length)]
-const card=()=>pick(letters+'いきくしすとうりるんんんんん').replace('ん',()=>Math.random()<.5?'長文':'中'+pick('いかきしつとまら'))
+const rows=Object.fromEntries('あいうえお かきくけこ さしすせそ たちつてと なにぬねの はひふへほ まみむめも やゆよ らりるれろ わ'.split(' ').map(r=>[r[0]+'行',r]))
+const lengths=['5字','6字','7字+']
+function card(){
+ const r=Math.random()
+ if(r<.08)return pick(Object.keys(rows))
+ if(r<.15)return pick(lengths)
+ if(r<.19)return '中'+pick('いかきしつとまら')
+ return pick(letters+'いきくしすとうりる')
+}
+function hint(c){
+ if(rows[c])return '「'+rows[c].split('').join('・')+'」のどれかで終わる言葉'
+ if(lengths.includes(c))return c==='7字+'?'7文字以上の言葉':c[0]+'文字ちょうどの言葉'
+ if(c.startsWith('中'))return '途中に「'+c[1]+'」が入る言葉'
+ return '「'+c+'」で終わる言葉'
+}
 const deal=n=>Array.from({length:n},card)
 const clean=w=>w.normalize('NFKC').trim().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96))
 const base=w=>w.normalize('NFD').replace(/[\u3099\u309a]/g,'').replace(/[ぁぃぅぇぉっゃゅょゎゕゖ]/g,c=>'あいうえおつやゆよわかけ'['ぁぃぅぇぉっゃゅょゎゕゖ'.indexOf(c)])
@@ -35,7 +49,7 @@ function move(s,p,a){
   let min=h.length===1?4:3
   if(w.length<min)return min+'文字以上にしてね'
   if(s.used.includes(w))return 'もう出た言葉だよ'
-  const fits=c=>c===end||(c==='長文'&&w.length>=5)||(c.startsWith('中')&&b.slice(1,-1).includes(c[1]))
+  const fits=c=>c===end||rows[c]?.includes(end)||(c==='5字'&&w.length===5)||(c==='6字'&&w.length===6)||(c==='7字+'&&w.length>=7)||(c.startsWith('中')&&b.slice(1,-1).includes(c[1]))
   if(i===-1)i=h.includes(end)?h.indexOf(end):h.findIndex(fits)
   if(i<0||!fits(h[i]))return '使える札がないよ。選択中の札はもう一度押すと解除できるよ'
   h.splice(i,1)
@@ -74,6 +88,7 @@ function render(x){
   b.disabled=x.win>=0
   b.onclick=()=>{
    selected=selected===i?-1:i
+   $('msg').textContent=selected<0?'':hint(c)
    Array.from($('hand').children).forEach((el,j)=>el.setAttribute('aria-pressed',j===selected))
   }
   return b
@@ -213,19 +228,15 @@ practiceButton.textContent='ひとりで練習する'
 practiceButton.style.cssText='width:100%;background:#ffe696;margin:8px 0'
 $('lobby').before(practiceButton)
 function practice(){
- const first=!solo
  solo=true
  dead=false
  me=0
  prev=null
  state=fresh()
- if(first){
-  state.first='り'
-  state.h[0]=['ら','み','こ','は','ま']
- }
+
  practiceButton.hidden=true
  $('exit').hidden=false
- sync(first?'例「りんご」→「ごりら」。濁点は外して判定するよ。':'')
+ sync('札をタップすると使い方がわかるよ。')
 }
 practiceButton.onclick=practice
 function online(){
