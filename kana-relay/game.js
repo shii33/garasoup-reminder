@@ -49,9 +49,11 @@ function move(s,p,a){
 }
 
 const $=id=>document.getElementById(id)
+let solo=false,retries=0
 let peer,conn,me,state,prev,view,selected=-1,timer,dead=false
 function render(x){
  view=x
+ if(solo)$('word').value=''
  selected=-1
  $('lobby').hidden=true
  $('play').hidden=false
@@ -61,6 +63,10 @@ function render(x){
  $('other').textContent='相手 '+count(x.other)
  $('start').textContent=x.first
  $('goal').textContent='から '+(x.hand.length===1?4:3)+'文字以上'
+ if(solo){
+  $('status').textContent=x.win<0?'ひとり練習 ・ 手札を使い切ろう！':'クリア！'
+  $('other').textContent='通信なし'
+ }
  $('hand').replaceChildren(...x.hand.map((c,i)=>{
   let b=document.createElement('button')
   b.textContent=c
@@ -85,11 +91,17 @@ function render(x){
  $('again').textContent=$('again').disabled?'相手待ち':x.again.length?'再戦に応じる':'再戦する'
 }
 function sync(msg=''){
- for(let p of [0,1]){
+ for(let p of (solo?[0]:[0,1])){
   let {v,h,first,star,log,win,left,again}=state
   let data={v,hand:h[p],other:h[1-p].length,first,star,log,win,left:left[p],again,undo:!!prev,msg}
   if(p)conn.send(data)
-  else render(data)
+  else {
+   render(data)
+   if(solo){
+    $('again').textContent='もう一度'
+    $('exit').textContent='練習を終える'
+   }
+  }
  }
 }
 function handle(p,a){
@@ -114,6 +126,7 @@ function handle(p,a){
 }
 function send(type){
  if(!view||dead)return
+ if(solo&&type==='again')return practice()
  let a={type,i:selected,v:view.v,w:$('word').value}
  if(me)conn.send(a)
  else handle(0,a)
@@ -122,22 +135,23 @@ $('answer').onsubmit=e=>{e.preventDefault();send('word');$('word').select()}
 for(let id of ['swap','draw','again','undo'])$(id).onclick=()=>send(id)
 $('exit').onclick=()=>{peer?.destroy();parent.postMessage('reset','*')}
 function stop(message){
- if(dead)return
+ if(dead||solo)return
  dead=true
  clearTimeout(timer)
  $('status').textContent=message
  $('lobby').hidden=$('play').hidden=true
+ practiceButton.hidden=false
  $('exit').hidden=false
  $('exit').textContent='部屋選びに戻る'
  peer?.destroy()
 }
 function link(c){
- if(conn||dead){c.close();return}
+ if(conn||dead||solo){c.close();return}
  conn=c
  clearTimeout(timer)
  timer=setTimeout(()=>stop('接続できませんでした。回線を変えて試してね。'),25000)
- c.on('close',()=>stop('相手との接続が切れました'))
- c.on('error',()=>stop('通信エラー。部屋を作り直してね'))
+ c.on('close',()=>c===conn&&stop('相手との接続が切れました'))
+ c.on('error',()=>c===conn&&stop('通信エラー。部屋を作り直してね'))
  c.on('data',d=>{
   if(!me)return handle(1,d)
   if(d.err)$('msg').textContent=d.err
@@ -152,16 +166,40 @@ function begin(code){
  me=code?1:0
  code=code||String(crypto.getRandomValues(new Uint32Array(1))[0]%100000000).padStart(8,'0')
  let id='kana-relay-v1-'+code
+ practiceButton.hidden=true
  $('create').hidden=$('join').hidden=true
  $('exit').hidden=false
  $('status').textContent='接続中…'
  timer=setTimeout(()=>stop('接続がタイムアウトしました'),25000)
- peer=me?new Peer():new Peer(id)
- peer.on('error',e=>stop(e.type==='peer-unavailable'?'部屋が見つかりません。番号を確認してね':'接続できませんでした。もう一度試してね'))
+ const guest='kana-guest-'+crypto.getRandomValues(new Uint32Array(4)).join('-')
+ peer=new Peer(me?guest:id)
+ function joinRoom(){if(!dead&&!solo&&!conn)link(peer.connect(id,{reliable:true}))}
+ peer.on('error',e=>{
+  if(dead)return
+  if(e.type==='peer-unavailable'&&me&&!view&&retries++<3){
+   const old=conn
+   conn=null
+   old?.close()
+   $('status').textContent='部屋を探しています（'+retries+'/3）'
+   setTimeout(joinRoom,1800)
+   return
+  }
+  if(view&&conn?.open&&['network','socket-closed','socket-error'].includes(e.type))return
+  stop(e.type==='peer-unavailable'?'部屋が見つかりません。相手が待機画面を開いているか確認してね。':'接続エラー（'+e.type+'）。部屋を作り直してね。')
+ })
+ function reconnect(){
+  if(dead||solo||me||conn||!peer.disconnected||peer.destroyed)return
+  $('status').textContent='部屋に再接続中…'
+  clearTimeout(timer)
+  timer=setTimeout(()=>stop('待機中に通信が切れました。部屋を作り直してね。'),15000)
+  peer.reconnect()
+ }
+ peer.on('disconnected',()=>{if(!document.hidden)reconnect()})
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconnect()})
  peer.on('connection',c=>me?c.close():link(c))
  peer.on('open',()=>{
-  if(dead||conn)return
-  if(me)return link(peer.connect(id,{reliable:true}))
+  if(dead||solo||conn)return
+  if(me)return joinRoom()
   clearTimeout(timer)
   $('status').textContent='相手の入室待ち'
   $('code').textContent=code
@@ -170,9 +208,40 @@ function begin(code){
 }
 $('create').onclick=()=>begin()
 $('join').onsubmit=e=>{e.preventDefault();begin($('room').value)}
-if(window.Peer){
+const practiceButton=document.createElement('button')
+practiceButton.textContent='ひとりで練習する'
+practiceButton.style.cssText='width:100%;background:#ffe696;margin:8px 0'
+$('lobby').before(practiceButton)
+function practice(){
+ const first=!solo
+ solo=true
+ dead=false
+ me=0
+ prev=null
+ state=fresh()
+ if(first){
+  state.first='り'
+  state.h[0]=['ら','み','こ','は','ま']
+ }
+ practiceButton.hidden=true
+ $('exit').hidden=false
+ sync(first?'例「りんご」→「ごりら」。濁点は外して判定するよ。':'')
+}
+practiceButton.onclick=practice
+function online(){
+ if(solo||dead||peer)return
+ if(!window.Peer){
+  $('status').textContent='通信機能を読み込み中。練習はすぐに遊べるよ。'
+  return
+ }
+
  $('create').disabled=$('enter').disabled=false
  $('status').textContent='ふたりで、しりとり勝負。'
-}else stop('通信機能を読み込めませんでした')
+ }
+online()
+window.addEventListener('load',()=>{
+ online()
+ if(!window.Peer&&!solo)$('status').textContent='オンライン機能を読み込めませんでした。ひとり練習は使えるよ。'
+})
 function resize(){parent.postMessage({height:document.body.scrollHeight+32},'*')}
 new ResizeObserver(resize).observe(document.body)
