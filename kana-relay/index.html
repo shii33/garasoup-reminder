@@ -1,0 +1,227 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>かなリレー｜我らのあそび場</title><link rel="stylesheet" href="../assets/site.css">
+<header class="site-header"><div class="site-header__inner"><a class="brand" href="../">我らのあそび場</a><button class="lock-btn" data-lock>鍵をかける</button></div></header>
+<main style="max-width:580px;margin:16px auto;padding:0 12px"><a href="../">← あそび場にもどる</a>
+<iframe title="かなリレー" sandbox="allow-scripts" style="border:0;width:100%;height:760px"></iframe></main>
+<template id="game"><style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:4px;color:#17191a;font:15px/1.6 system-ui,sans-serif}h1{font-size:28px;letter-spacing:.06em;margin:10px 0}small{font-size:12px;color:#595959}
+section{background:white;padding:16px;border:2px solid;border-radius:16px;box-shadow:3px 4px #17191a;margin:10px 2px 18px}
+button,input{font:inherit;border:2px solid #17191a;border-radius:10px;padding:10px;color:inherit;min-width:0;font-size:16px}button{background:white;font-weight:bold;cursor:pointer;touch-action:manipulation}button:active{transform:translateY(2px)}button:disabled{opacity:.55}
+.dark{background:#181919;color:white}form,.row{display:flex;gap:8px;align-items:center;justify-content:space-between}input{flex:1;width:0}#create{width:100%;background:#acf2d7;margin-bottom:16px}
+#code{display:block;font:bold 30px monospace;letter-spacing:.12em;text-align:center;user-select:all}#status,#msg{font-weight:bold;margin:8px 0}
+#field{background:#abefd7;border:2px solid;border-radius:14px;text-align:center;padding:10px;margin:12px 0;font-weight:bold}
+#start{display:inline-block;font-size:40px;line-height:1.4;padding:0 13px;background:white;border:2px solid;border-radius:9px;transform:rotate(-5deg);margin:4px 10px}
+#hand{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 15px}#hand button{width:calc(20% - 5px);height:62px;padding:0;font-size:clamp(17px,5vw,24px);box-shadow:1px 3px #17191a}#hand .special{background:#ffe696;font-size:16px}#hand [aria-pressed=true]{background:#181919;color:white;transform:translateY(-5px)}
+#swap,#draw,#undo{font-size:13px;padding:7px}#swap{background:#ffe696}#log{overflow-wrap:anywhere;max-height:80px;overflow:auto}summary{cursor:pointer;font-weight:bold}details{padding:8px}p{margin:8px 0}
+</style>
+<h1>かなリレー <small>ONLINE / 2人用</small></h1>
+<div id="status" role="status">通信の準備中…</div>
+<section id="lobby"><button id="create" disabled>部屋をつくる</button>
+<form id="join"><input id="room" placeholder="部屋番号 8桁" aria-label="部屋番号" inputmode="numeric" required maxlength="8" pattern="[0-9]{8}"><button class="dark" id="enter" disabled>入る</button></form>
+<b id="code"></b><p id="note">片方が部屋をつくり、番号を相手に伝えてね。2人そろうとスタート！</p></section>
+<section id="play" hidden>
+<div class="row"><b id="mine"></b><b id="other"></b></div>
+<div id="field"><span id="start"></span><span id="goal"></span></div>
+<div id="hand"></div>
+<form id="answer"><input id="word" placeholder="かなで入力" aria-label="答え" autocomplete="off" maxlength="32" required enterkeyhint="send"><button class="dark">出す</button></form>
+<div id="msg" role="status"></div>
+<div class="row"><button id="swap"></button><button id="draw">全部引き直す</button></div>
+<p id="log"></p><div class="row"><button id="undo">直前の答えを戻す</button><button id="again" class="dark" hidden>再戦する</button></div></section>
+<button id="exit" hidden>部屋を出る</button>
+<details open><summary>遊び方</summary>
+<p>「り」から始めて、手札に「ご」があれば「りんご」！ 先に送れた人の札が消え、次は「ご」から。手札5枚を先になくせば勝ち。</p>
+<p>3文字以上、残り1枚で自動リーチ。最後は4文字以上。札は自動で選ぶよ。使いたい札をタップして指定もできる。</p>
+<p>★ おたすけ文字は2人で共有。手札を1枚選んで交換すると、相手もその札を使えるよ。各自2回まで。全交換は1枚増えるよ（上限10枚）。</p>
+<p>「中〇」は最初と最後以外に〇があればOK。「長文」は5文字以上で使えるよ。</p>
+<p>小さい文字は大きく、濁点・半濁点は外してつなぐよ。末尾の「ー」は直前の文字で判定。「ん」終わりと同じ答えは不可。実在する言葉かは2人で確認してね。間違えたら次の操作前に戻せるよ。</p>
+<small>接続にはPeerJSを使用。対戦中は画面を開いたままにしてね。切断すると対戦は終了します。</small></details>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script><script>
+
+const letters='あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわ'
+const pick=s=>s[Math.floor(Math.random()*s.length)]
+const card=()=>pick(letters+'いきくしすとうりるんんんんん').replace('ん',()=>Math.random()<.5?'長文':'中'+pick('いかきしつとまら'))
+const deal=n=>Array.from({length:n},card)
+const clean=w=>w.normalize('NFKC').trim().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96))
+const base=w=>w.normalize('NFD').replace(/[\u3099\u309a]/g,'').replace(/[ぁぃぅぇぉっゃゅょゎゕゖ]/g,c=>'あいうえおつやゆよわかけ'['ぁぃぅぇぉっゃゅょゎゕゖ'.indexOf(c)])
+function fresh(v=0){
+ return {v,h:[deal(5),deal(5)],left:[2,2],star:pick(letters),first:pick(letters),used:[],win:-1,again:[],log:[]}
+}
+function move(s,p,a){
+ if(a.v!==s.v)return '先に場が変わったよ'
+ if(s.win>=0){
+  if(a.type!=='again')return '対戦終了'
+  if(!s.again.includes(p))s.again.push(p)
+  return
+ }
+ let h=s.h[p],i=a.i
+ if(!Number.isInteger(i)||i< -1||i>=h.length)return '札を選び直してね'
+ let label
+ if(a.type==='swap'){
+  if(i<0||!s.left[p])return '交換する札を選んでね'
+  ;[h[i],s.star]=[s.star,h[i]]
+  s.left[p]--
+  label='おたすけ交換'
+ }else if(a.type==='draw'){
+  s.h[p]=deal(Math.min(h.length+1,10))
+  label='引き直し'
+ }else if(a.type==='word'&&typeof a.w==='string'&&a.w.length<=32){
+  let w=clean(a.w),b=base(w),end=b.replace(/ー+$/,'').slice(-1)
+  if(!/^[ぁ-ゖ][ぁ-ゖー]*$/.test(w))return 'かなで入力してね'
+  if(b[0]!==s.first)return '「'+s.first+'」から始めてね'
+  if(!letters.includes(end))return 'その文字では終われないよ'
+  let min=h.length===1?4:3
+  if(w.length<min)return min+'文字以上にしてね'
+  if(s.used.includes(w))return 'もう出た言葉だよ'
+  const fits=c=>c===end||(c==='長文'&&w.length>=5)||(c.startsWith('中')&&b.slice(1,-1).includes(c[1]))
+  if(i===-1)i=h.includes(end)?h.indexOf(end):h.findIndex(fits)
+  if(i<0||!fits(h[i]))return '使える札がないよ。選択中の札はもう一度押すと解除できるよ'
+  h.splice(i,1)
+  s.used.push(w)
+  s.first=end
+  if(!h.length)s.win=p
+  label=w
+ }else return '操作を確認してね'
+ s.log.unshift([p,label])
+ s.log.length=Math.min(5,s.log.length)
+}
+
+const $=id=>document.getElementById(id)
+let peer,conn,me,state,prev,view,selected=-1,timer,dead=false
+function render(x){
+ view=x
+ selected=-1
+ $('lobby').hidden=true
+ $('play').hidden=false
+ $('status').textContent=x.win<0?'対戦中 ・ 早い者勝ち！':x.win===me?'あなたの勝ち！':'相手の勝ち！'
+ const count=n=>n+'枚'+(n===1?' ・ リーチ！':'')
+ $('mine').textContent='自分 '+count(x.hand.length)
+ $('other').textContent='相手 '+count(x.other)
+ $('start').textContent=x.first
+ $('goal').textContent='から '+(x.hand.length===1?4:3)+'文字以上'
+ $('hand').replaceChildren(...x.hand.map((c,i)=>{
+  let b=document.createElement('button')
+  b.textContent=c
+  if(c.length>1)b.className='special'
+  b.disabled=x.win>=0
+  b.onclick=()=>{
+   selected=selected===i?-1:i
+   Array.from($('hand').children).forEach((el,j)=>el.setAttribute('aria-pressed',j===selected))
+  }
+  return b
+ }))
+ $('msg').textContent=x.msg||''
+ $('swap').textContent='★ '+x.star+' と交換（残'+x.left+'）'
+ $('swap').disabled=!x.left||x.win>=0
+ $('draw').disabled=x.win>=0
+ $('draw').textContent=x.hand.length>=10?'全交換（上限10枚）':'全交換（＋1枚）'
+ $('answer').hidden=x.win>=0
+ $('log').textContent=x.log.map(([p,l])=>(p===me?'自分':'相手')+'「'+l+'」').join(' ← ')
+ $('undo').disabled=!x.undo
+ $('again').hidden=x.win<0
+ $('again').disabled=x.again.includes(me)
+ $('again').textContent=$('again').disabled?'相手待ち':x.again.length?'再戦に応じる':'再戦する'
+}
+function sync(msg=''){
+ for(let p of [0,1]){
+  let {v,h,first,star,log,win,left,again}=state
+  let data={v,hand:h[p],other:h[1-p].length,first,star,log,win,left:left[p],again,undo:!!prev,msg}
+  if(p)conn.send(data)
+  else render(data)
+ }
+}
+function handle(p,a){
+ if(!a||!state||dead)return
+ if(a.type==='undo'&&prev&&a.v===state.v){
+  prev.v=state.v+1
+  state=prev
+  prev=null
+  return sync('直前の答えを戻したよ')
+ }
+ let before=structuredClone(state)
+ let err=move(state,p,a)
+ if(err){
+  if(p)conn.send({err})
+  else $('msg').textContent=err
+  return
+ }
+ prev=a.type==='word'?before:null
+ state.v++
+ if(state.again.length===2)state=fresh(state.v)
+ sync()
+}
+function send(type){
+ if(!view||dead)return
+ let a={type,i:selected,v:view.v,w:$('word').value}
+ if(me)conn.send(a)
+ else handle(0,a)
+}
+$('answer').onsubmit=e=>{e.preventDefault();send('word');$('word').select()}
+for(let id of ['swap','draw','again','undo'])$(id).onclick=()=>send(id)
+$('exit').onclick=()=>{peer?.destroy();parent.postMessage('reset','*')}
+function stop(message){
+ if(dead)return
+ dead=true
+ clearTimeout(timer)
+ $('status').textContent=message
+ $('lobby').hidden=$('play').hidden=true
+ $('exit').hidden=false
+ $('exit').textContent='部屋選びに戻る'
+ peer?.destroy()
+}
+function link(c){
+ if(conn||dead){c.close();return}
+ conn=c
+ clearTimeout(timer)
+ timer=setTimeout(()=>stop('接続できませんでした。回線を変えて試してね。'),25000)
+ c.on('close',()=>stop('相手との接続が切れました'))
+ c.on('error',()=>stop('通信エラー。部屋を作り直してね'))
+ c.on('data',d=>{
+  if(!me)return handle(1,d)
+  if(d.err)$('msg').textContent=d.err
+  else render(d)
+ })
+ c.on('open',()=>{
+  clearTimeout(timer)
+  if(!me){state=fresh();sync()}
+ })
+}
+function begin(code){
+ me=code?1:0
+ code=code||String(crypto.getRandomValues(new Uint32Array(1))[0]%100000000).padStart(8,'0')
+ let id='kana-relay-v1-'+code
+ $('create').hidden=$('join').hidden=true
+ $('exit').hidden=false
+ $('status').textContent='接続中…'
+ timer=setTimeout(()=>stop('接続がタイムアウトしました'),25000)
+ peer=me?new Peer():new Peer(id)
+ peer.on('error',e=>stop(e.type==='peer-unavailable'?'部屋が見つかりません。番号を確認してね':'接続できませんでした。もう一度試してね'))
+ peer.on('connection',c=>me?c.close():link(c))
+ peer.on('open',()=>{
+  if(dead||conn)return
+  if(me)return link(peer.connect(id,{reliable:true}))
+  clearTimeout(timer)
+  $('status').textContent='相手の入室待ち'
+  $('code').textContent=code
+  $('note').textContent='この番号を長押しでコピーして相手に送ってね'
+ })
+}
+$('create').onclick=()=>begin()
+$('join').onsubmit=e=>{e.preventDefault();begin($('room').value)}
+if(window.Peer){
+ $('create').disabled=$('enter').disabled=false
+ $('status').textContent='ふたりで、しりとり勝負。'
+}else stop('通信機能を読み込めませんでした')
+function resize(){parent.postMessage({height:document.body.scrollHeight+32},'*')}
+new ResizeObserver(resize).observe(document.body)
+</script></template>
+<script src="../assets/auth.js"></script><script src="../assets/common.js"></script>
+<script>
+wireLock()
+const frame=document.querySelector('iframe')
+window.addEventListener('message',e=>{
+ if(e.source===frame.contentWindow&&e.data==='reset')location.reload()
+ if(e.source===frame.contentWindow&&Number.isFinite(e.data?.height))frame.style.height=Math.min(2500,e.data.height)+'px'
+})
+WareraAuth.load('../data/auth.enc').then(()=>{
+ frame.srcdoc='<!doctype html><html lang="ja"><meta charset="utf-8"><body>'+document.querySelector('#game').innerHTML
+})
+</script></html>
